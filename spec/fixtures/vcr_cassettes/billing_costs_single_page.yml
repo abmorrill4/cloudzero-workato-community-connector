@@ -1,0 +1,96 @@
+# Hand-authored fixture (never recorded from the network).
+#
+# GET /v2/billing/costs -> 200, one page, pagination.next == null.
+#
+# Query params are in the order ActiveSupport's Hash#to_param emits (keys
+# sorted alphabetically), which is what the Workato SDK uses to build the URI.
+#
+# `filters` is intentionally absent here so this cassette stays usable as the
+# generic happy-path fixture under :query_subset matching. When asserting the
+# filter encoding, remember the verified contract: filters is a SINGLE
+# JSON-encoded object, e.g.
+#   filters={"CloudProvider":["AWS"]}   -> filters=%7B%22CloudProvider%22%3A%5B%22AWS%22%5D%7D
+# and never bracket params (filters[CloudProvider]=AWS is WRONG).
+#
+# Note also that group_by is a repeatable param on the wire
+# (group_by=CloudProvider&group_by=Service), not group_by[]=.
+---
+http_interactions:
+- request:
+    method: get
+    uri: https://api.cloudzero.com/v2/billing/costs?cost_type=real_cost&end_date=2024-09-02&granularity=daily&group_by=CloudProvider&start_date=2024-09-01
+    body:
+      encoding: UTF-8
+      string: ''
+    headers:
+      Accept:
+      - application/json
+      Authorization:
+      - "<CLOUDZERO_API_KEY>"
+  response:
+    status:
+      code: 200
+      message: OK
+    headers:
+      Content-Type:
+      - application/json
+    body:
+      encoding: UTF-8
+      string: |-
+        {
+          "data": [
+            {
+              "group": {
+                "CloudProvider": "AWS"
+              },
+              "cost": [
+                {
+                  "timestamp": "2024-09-01T00:00:00Z",
+                  "value": 1234.56
+                },
+                {
+                  "timestamp": "2024-09-02T00:00:00Z",
+                  "value": 1189.02
+                }
+              ]
+            },
+            {
+              "group": {
+                "CloudProvider": "GCP"
+              },
+              "cost": [
+                {
+                  "timestamp": "2024-09-01T00:00:00Z",
+                  "value": 412.88
+                },
+                {
+                  "timestamp": "2024-09-02T00:00:00Z",
+                  "value": 398.1
+                }
+              ]
+            },
+            {
+              "group": {
+                "CloudProvider": "Azure"
+              },
+              "cost": [
+                {
+                  "timestamp": "2024-09-01T00:00:00Z",
+                  "value": 76.4
+                },
+                {
+                  "timestamp": "2024-09-02T00:00:00Z",
+                  "value": 80.15
+                }
+              ]
+            }
+          ],
+          "pagination": {
+            "next": null,
+            "previous": null,
+            "total": 3
+          }
+        }
+    http_version: null
+  recorded_at: Mon, 16 Sep 2024 12:00:00 GMT
+recorded_with: VCR 6.4.0

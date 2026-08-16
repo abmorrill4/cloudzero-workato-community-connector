@@ -1,0 +1,139 @@
+# RuboCop configuration tuned for a Workato SDK connector.
+#
+# A connector is one enormous Ruby hash literal (`connector.rb`) whose shape is
+# dictated by the Workato SDK, not by us: deeply nested blocks, long lambda
+# chains, and object definitions that legitimately run to hundreds of lines.
+# Cops that police size, nesting, and documentation fight that shape rather
+# than improving it, so they are disabled here. Cops that catch real mistakes
+# (Lint/*, Security/*) are left fully enabled.
+
+AllCops:
+  TargetRubyVersion: 3.3
+  NewCops: enable
+  SuggestExtensions: false
+  Exclude:
+    - 'vendor/**/*'
+    - 'tape_library/**/*'
+    - '.workato/**/*'
+
+# --- Size and complexity: the connector hash is inherently large -------------
+
+Metrics/BlockLength:
+  Enabled: false
+
+Metrics/ModuleLength:
+  Enabled: false
+
+Metrics/ClassLength:
+  Enabled: false
+
+Metrics/MethodLength:
+  Enabled: false
+
+Metrics/AbcSize:
+  Enabled: false
+
+Metrics/CyclomaticComplexity:
+  Enabled: false
+
+Metrics/PerceivedComplexity:
+  Enabled: false
+
+Metrics/ParameterLists:
+  Enabled: false
+
+Metrics/BlockNesting:
+  Enabled: false
+
+Layout/LineLength:
+  Max: 120
+  AllowedPatterns:
+    - '^\s*#'          # long doc comments and URLs
+    - 'https?://'
+
+# --- Structure forced on us by the SDK DSL ----------------------------------
+
+# SDK lambdas receive fixed signatures (connection, input, eis, eos, ...) and
+# frequently ignore several of them.
+Lint/UnusedBlockArgument:
+  Enabled: false
+
+# `object_definitions` and `pick_lists` nest blocks several levels deep.
+Style/MultilineBlockChain:
+  Enabled: false
+
+# `execute: lambda do |connection, input| ... end` is the SDK's own idiom even
+# for one-liners, and `->() {}` vs `lambda {}` is stylistic here.
+Style/Lambda:
+  Enabled: false
+
+Style/BlockDelimiters:
+  Enabled: false
+
+# The connector is a data structure, not a documented library API.
+Style/Documentation:
+  Enabled: false
+
+Style/DocumentationMethod:
+  Enabled: false
+
+# --- Large hash literals ----------------------------------------------------
+
+# Field definitions use string keys ("name", "type", "control_type") next to
+# symbol keys; forcing consistency across the whole file is noise.
+Style/HashSyntax:
+  Enabled: false
+
+Style/StringLiterals:
+  Enabled: false
+
+Style/StringLiteralsInInterpolation:
+  Enabled: false
+
+# Trailing commas in the multi-thousand-line hash keep diffs clean, but the
+# SDK's generated code is inconsistent about them.
+Style/TrailingCommaInHashLiteral:
+  Enabled: false
+
+Style/TrailingCommaInArrayLiteral:
+  Enabled: false
+
+Style/TrailingCommaInArguments:
+  Enabled: false
+
+# Aligning values in a hash of wildly different key widths is unreadable.
+Layout/HashAlignment:
+  Enabled: false
+
+Layout/FirstHashElementIndentation:
+  Enabled: false
+
+Layout/MultilineHashBraceLayout:
+  Enabled: false
+
+Layout/MultilineMethodCallIndentation:
+  Enabled: false
+
+Layout/ArgumentAlignment:
+  Enabled: false
+
+Layout/LineEndStringConcatenationIndentation:
+  Enabled: false
+
+# `connector.rb` is a bare hash literal with no magic comment.
+Style/FrozenStringLiteralComment:
+  Exclude:
+    - 'connector.rb'
+
+# CloudZero's API and the CBF spec use keys like `time/usage_start` and
+# `lineitem/type`; symbol/word cops misread those and the numbered fields.
+Naming/VariableNumber:
+  Enabled: false
+
+# --- Specs ------------------------------------------------------------------
+
+Style/WordArray:
+  Enabled: false
+
+Style/SymbolArray:
+  Enabled: false

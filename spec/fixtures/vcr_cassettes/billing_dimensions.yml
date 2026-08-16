@@ -1,0 +1,54 @@
+# Hand-authored fixture (never recorded from the network).
+#
+# GET /v2/billing/dimensions -> 200
+# This endpoint is cheap and is NOT counted against the 60-requests-per-day
+# budget on /v2/billing/costs, which is why it is the correct target for the
+# connection test and for the group_by picklist.
+#
+# Authorization carries a RAW api key (no "Bearer " prefix) and is stored here
+# only as a placeholder.
+---
+http_interactions:
+- request:
+    method: get
+    uri: https://api.cloudzero.com/v2/billing/dimensions
+    body:
+      encoding: UTF-8
+      string: ''
+    headers:
+      Accept:
+      - application/json
+      Authorization:
+      - "<CLOUDZERO_API_KEY>"
+  response:
+    status:
+      code: 200
+      message: OK
+    headers:
+      Content-Type:
+      - application/json
+    body:
+      encoding: UTF-8
+      string: |-
+        {
+          "data": [
+            {
+              "id": "CloudProvider",
+              "name": "Cloud Provider",
+              "type": "dimension"
+            },
+            {
+              "id": "Service",
+              "name": "Service",
+              "type": "dimension"
+            },
+            {
+              "id": "Region",
+              "name": "Region",
+              "type": "dimension"
+            }
+          ]
+        }
+    http_version: null
+  recorded_at: Mon, 16 Sep 2024 12:00:00 GMT
+recorded_with: VCR 6.4.0

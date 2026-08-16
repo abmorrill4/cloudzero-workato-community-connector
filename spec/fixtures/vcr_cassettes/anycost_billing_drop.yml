@@ -1,0 +1,121 @@
+# Hand-authored fixture (never recorded from the network).
+#
+# POST /v2/connections/billing/anycost/test-connection-id/billing_drops
+#
+# Two interactions, one per operation:
+#   1. operation "replace_hourly" -> 201 Created
+#      *** OVERWRITES all existing data for that month. Destructive. ***
+#   2. operation "sum"            -> 200 OK   (appends to the month)
+#
+# Both share a path, so under the default matcher they replay in the order
+# above; use match_body (method + path + body_as_json) to bind a spec to the
+# operation it actually cares about.
+#
+# CBF row keys are slash-namespaced and every value is a STRING, including the
+# decimal costs. Extra CBF columns pass through verbatim.
+# AnyCost Stream is a beta / rep-gated CloudZero feature.
+#
+# Response bodies are illustrative; the verified contract does not pin them
+# down. Assert on the status code and on the request body.
+---
+http_interactions:
+- request:
+    method: post
+    uri: https://api.cloudzero.com/v2/connections/billing/anycost/test-connection-id/billing_drops
+    body:
+      encoding: UTF-8
+      string: |-
+        {
+          "month": "2024-09",
+          "operation": "replace_hourly",
+          "data": [
+            {
+              "lineitem/type": "Usage",
+              "resource/service": "AmazonS3",
+              "resource/id": "arn:aws:s3:::example-bucket",
+              "time/usage_start": "2024-09-16T13:00:00Z",
+              "cost/cost": "12",
+              "cost/discounted_cost": "10.5"
+            },
+            {
+              "lineitem/type": "Discount",
+              "resource/service": "AmazonS3",
+              "resource/id": "arn:aws:s3:::example-bucket",
+              "time/usage_start": "2024-09-16T13:00:00Z",
+              "cost/cost": "-1.5",
+              "cost/discounted_cost": "-1.5"
+            }
+          ]
+        }
+    headers:
+      Accept:
+      - application/json
+      Content-Type:
+      - application/json
+      Authorization:
+      - "<CLOUDZERO_API_KEY>"
+  response:
+    status:
+      code: 201
+      message: Created
+    headers:
+      Content-Type:
+      - application/json
+    body:
+      encoding: UTF-8
+      string: |-
+        {
+          "month": "2024-09",
+          "operation": "replace_hourly",
+          "record_count": 2,
+          "status": "accepted"
+        }
+    http_version: null
+  recorded_at: Mon, 16 Sep 2024 12:00:00 GMT
+- request:
+    method: post
+    uri: https://api.cloudzero.com/v2/connections/billing/anycost/test-connection-id/billing_drops
+    body:
+      encoding: UTF-8
+      string: |-
+        {
+          "month": "2024-09",
+          "operation": "sum",
+          "data": [
+            {
+              "lineitem/type": "CommittedUsePurchase",
+              "resource/service": "AmazonEC2",
+              "resource/id": "i-0abc123def4567890",
+              "time/usage_start": "2024-09-16T14:00:00Z",
+              "cost/cost": "48.75",
+              "cost/discounted_cost": "40",
+              "resource/tag:team": "platform"
+            }
+          ]
+        }
+    headers:
+      Accept:
+      - application/json
+      Content-Type:
+      - application/json
+      Authorization:
+      - "<CLOUDZERO_API_KEY>"
+  response:
+    status:
+      code: 200
+      message: OK
+    headers:
+      Content-Type:
+      - application/json
+    body:
+      encoding: UTF-8
+      string: |-
+        {
+          "month": "2024-09",
+          "operation": "sum",
+          "record_count": 1,
+          "status": "accepted"
+        }
+    http_version: null
+  recorded_at: Mon, 16 Sep 2024 12:00:01 GMT
+recorded_with: VCR 6.4.0

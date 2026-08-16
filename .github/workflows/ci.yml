@@ -1,0 +1,82 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+# Cancel superseded runs on the same ref instead of paying for both.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Ruby ${{ matrix.ruby }}
+    runs-on: ubuntu-latest
+
+    strategy:
+      # Report every version's result rather than masking one failure with
+      # another leg's fast pass.
+      fail-fast: false
+      matrix:
+        # 3.3 only, and this is a deliberate narrowing rather than laziness.
+        # Every gem in the committed lockfile was checked against its own
+        # required_ruby_version: activesupport 8.0.5.1 needs >= 3.2.0, and
+        # parallel 2.1.0 (pulled in by rubocop) needs >= 3.3. So 3.3 is the
+        # lowest interpreter where `bundle install` can succeed at all -- a 3.1
+        # OR 3.2 leg fails at dependency resolution, before running a single
+        # spec. A permanently red leg is worse than an absent one.
+        # 3.3 also matches the Workato production runtime (3.3.6).
+        # To test 3.2 as well, pin `parallel` below 2.0 and re-resolve the lock.
+        ruby: ['3.3']
+
+    env:
+      # The spec suite is built entirely on hand-authored mocks and VCR
+      # cassettes recorded with `record: :none`, so it must pass with no
+      # outbound network access. Deliberately provide no real credentials —
+      # if a spec ever starts needing them, that is the bug.
+      CI: 'true'
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      # ---------------------------------------------------------------------
+      # This step MUST come BEFORE the Ruby setup step below.
+      #
+      # workato-connector-sdk depends (transitively) on charlock_holmes, which
+      # is a NATIVE EXTENSION: its build shells out to a C compiler and needs
+      # the ICU development headers (unicode/ucnv.h et al) present at install
+      # time. A bare ubuntu-latest runner ships libicu's runtime but NOT its
+      # headers, so `bundle install` dies with:
+      #
+      #     checking for main() in -licui18n... no
+      #     ERROR: Failed to build gem native extension.
+      #
+      # This is a real, reproducible failure mode, not a precaution.
+      #
+      # Ordering matters: `ruby/setup-ruby` with `bundler-cache: true` runs
+      # `bundle install` as part of that action. Installing libicu-dev after
+      # it would therefore be too late — the build has already failed.
+      # ---------------------------------------------------------------------
+      - name: Install libicu-dev (required to build charlock_holmes)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libicu-dev
+
+      - name: Set up Ruby ${{ matrix.ruby }}
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ${{ matrix.ruby }}
+          # Runs `bundle install` and caches the resulting gems, keyed on
+          # Gemfile.lock + Ruby version. Requires libicu-dev already present.
+          bundler-cache: true
+
+      - name: Run specs
+        run: bundle exec rspec
+
+      - name: Run RuboCop
+        run: bundle exec rubocop
