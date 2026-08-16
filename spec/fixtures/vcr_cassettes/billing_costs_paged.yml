@@ -1,0 +1,220 @@
+# Hand-authored fixture (never recorded from the network).
+#
+# GET /v2/billing/costs -> a 3-page cursor sequence.
+#   page 1: pagination.next -> page 2 URL   (non-null)
+#   page 2: pagination.next -> page 3 URL   (non-null)
+#   page 3: pagination.next -> null         (terminates the loop)
+# total == 7 on every page (3 + 3 + 1 groups).
+#
+# `pagination.next` is an ABSOLUTE URL that is byte-identical to the `uri` of
+# the following interaction, so the fixture works whether the connector follows
+# the next URL verbatim or extracts the `cursor` token and rebuilds the query.
+# Cursor tokens are base64url without padding, so they need no escaping.
+#
+# Under the default matcher (method + path) these three interactions replay in
+# order, which is exactly the paging sequence. A spec that wants to prove the
+# cursor was threaded through correctly should use match_strict (method + uri).
+---
+http_interactions:
+- request:
+    method: get
+    uri: https://api.cloudzero.com/v2/billing/costs?cost_type=real_cost&end_date=2024-09-02&granularity=daily&group_by=Service&start_date=2024-09-01
+    body:
+      encoding: UTF-8
+      string: ''
+    headers:
+      Accept:
+      - application/json
+      Authorization:
+      - "<CLOUDZERO_API_KEY>"
+  response:
+    status:
+      code: 200
+      message: OK
+    headers:
+      Content-Type:
+      - application/json
+    body:
+      encoding: UTF-8
+      string: |-
+        {
+          "data": [
+            {
+              "group": {
+                "Service": "AmazonEC2"
+              },
+              "cost": [
+                {
+                  "timestamp": "2024-09-01T00:00:00Z",
+                  "value": 812.44
+                },
+                {
+                  "timestamp": "2024-09-02T00:00:00Z",
+                  "value": 799.01
+                }
+              ]
+            },
+            {
+              "group": {
+                "Service": "AmazonS3"
+              },
+              "cost": [
+                {
+                  "timestamp": "2024-09-01T00:00:00Z",
+                  "value": 210.18
+                },
+                {
+                  "timestamp": "2024-09-02T00:00:00Z",
+                  "value": 215.77
+                }
+              ]
+            },
+            {
+              "group": {
+                "Service": "AmazonRDS"
+              },
+              "cost": [
+                {
+                  "timestamp": "2024-09-01T00:00:00Z",
+                  "value": 145.9
+                },
+                {
+                  "timestamp": "2024-09-02T00:00:00Z",
+                  "value": 148.32
+                }
+              ]
+            }
+          ],
+          "pagination": {
+            "next": "https://api.cloudzero.com/v2/billing/costs?cost_type=real_cost&cursor=Y3Vyc29yOnBhZ2UtMg&end_date=2024-09-02&granularity=daily&group_by=Service&start_date=2024-09-01",
+            "previous": null,
+            "total": 7
+          }
+        }
+    http_version: null
+  recorded_at: Mon, 16 Sep 2024 12:00:00 GMT
+- request:
+    method: get
+    uri: https://api.cloudzero.com/v2/billing/costs?cost_type=real_cost&cursor=Y3Vyc29yOnBhZ2UtMg&end_date=2024-09-02&granularity=daily&group_by=Service&start_date=2024-09-01
+    body:
+      encoding: UTF-8
+      string: ''
+    headers:
+      Accept:
+      - application/json
+      Authorization:
+      - "<CLOUDZERO_API_KEY>"
+  response:
+    status:
+      code: 200
+      message: OK
+    headers:
+      Content-Type:
+      - application/json
+    body:
+      encoding: UTF-8
+      string: |-
+        {
+          "data": [
+            {
+              "group": {
+                "Service": "AWSLambda"
+              },
+              "cost": [
+                {
+                  "timestamp": "2024-09-01T00:00:00Z",
+                  "value": 64.02
+                },
+                {
+                  "timestamp": "2024-09-02T00:00:00Z",
+                  "value": 66.41
+                }
+              ]
+            },
+            {
+              "group": {
+                "Service": "AmazonCloudWatch"
+              },
+              "cost": [
+                {
+                  "timestamp": "2024-09-01T00:00:00Z",
+                  "value": 39.55
+                },
+                {
+                  "timestamp": "2024-09-02T00:00:00Z",
+                  "value": 41.08
+                }
+              ]
+            },
+            {
+              "group": {
+                "Service": "AmazonDynamoDB"
+              },
+              "cost": [
+                {
+                  "timestamp": "2024-09-01T00:00:00Z",
+                  "value": 28.7
+                },
+                {
+                  "timestamp": "2024-09-02T00:00:00Z",
+                  "value": 27.93
+                }
+              ]
+            }
+          ],
+          "pagination": {
+            "next": "https://api.cloudzero.com/v2/billing/costs?cost_type=real_cost&cursor=Y3Vyc29yOnBhZ2UtMw&end_date=2024-09-02&granularity=daily&group_by=Service&start_date=2024-09-01",
+            "previous": "https://api.cloudzero.com/v2/billing/costs?cost_type=real_cost&end_date=2024-09-02&granularity=daily&group_by=Service&start_date=2024-09-01",
+            "total": 7
+          }
+        }
+    http_version: null
+  recorded_at: Mon, 16 Sep 2024 12:00:01 GMT
+- request:
+    method: get
+    uri: https://api.cloudzero.com/v2/billing/costs?cost_type=real_cost&cursor=Y3Vyc29yOnBhZ2UtMw&end_date=2024-09-02&granularity=daily&group_by=Service&start_date=2024-09-01
+    body:
+      encoding: UTF-8
+      string: ''
+    headers:
+      Accept:
+      - application/json
+      Authorization:
+      - "<CLOUDZERO_API_KEY>"
+  response:
+    status:
+      code: 200
+      message: OK
+    headers:
+      Content-Type:
+      - application/json
+    body:
+      encoding: UTF-8
+      string: |-
+        {
+          "data": [
+            {
+              "group": {
+                "Service": "AmazonRoute53"
+              },
+              "cost": [
+                {
+                  "timestamp": "2024-09-01T00:00:00Z",
+                  "value": 12.5
+                },
+                {
+                  "timestamp": "2024-09-02T00:00:00Z",
+                  "value": 12.5
+                }
+              ]
+            }
+          ],
+          "pagination": {
+            "next": null,
+            "previous": "https://api.cloudzero.com/v2/billing/costs?cost_type=real_cost&cursor=Y3Vyc29yOnBhZ2UtMg&end_date=2024-09-02&granularity=daily&group_by=Service&start_date=2024-09-01",
+            "total": 7
+          }
+        }
+    http_version: null
+  recorded_at: Mon, 16 Sep 2024 12:00:02 GMT
+recorded_with: VCR 6.4.0

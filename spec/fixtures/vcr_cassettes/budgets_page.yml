@@ -1,0 +1,82 @@
+# Hand-authored fixture (never recorded from the network).
+#
+# GET /v2/budgets?page=1&page_size=50 -> 200 with data + pagination.
+# Budget alerts go to Slack/email only -- there are no outbound webhooks -- so a
+# "budget exceeded" trigger has to poll this endpoint and compare amounts.
+#
+# The verified contract only guarantees a data array plus pagination; the record
+# fields here are illustrative.
+---
+http_interactions:
+- request:
+    method: get
+    uri: https://api.cloudzero.com/v2/budgets?page=1&page_size=50
+    body:
+      encoding: UTF-8
+      string: ''
+    headers:
+      Accept:
+      - application/json
+      Authorization:
+      - "<CLOUDZERO_API_KEY>"
+  response:
+    status:
+      code: 200
+      message: OK
+    headers:
+      Content-Type:
+      - application/json
+    body:
+      encoding: UTF-8
+      string: |-
+        {
+          "data": [
+            {
+              "id": "2f9c8b7a-6d5e-4c3b-9a81-70f6e5d4c3b2",
+              "name": "Platform engineering - monthly",
+              "granularity": "monthly",
+              "amount": 50000,
+              "currency": "USD",
+              "actual_spend": 47310.22,
+              "forecasted_spend": 51880.9,
+              "start_date": "2024-09-01",
+              "end_date": "2024-09-30",
+              "created_at": "2024-01-15T10:00:00Z",
+              "updated_at": "2024-09-15T04:12:07Z"
+            },
+            {
+              "id": "8a7b6c5d-4e3f-4021-9c8b-7a6d5e4f3021",
+              "name": "Data platform - monthly",
+              "granularity": "monthly",
+              "amount": 18000,
+              "currency": "USD",
+              "actual_spend": 12044.88,
+              "forecasted_spend": 17210.31,
+              "start_date": "2024-09-01",
+              "end_date": "2024-09-30",
+              "created_at": "2024-03-02T09:30:00Z",
+              "updated_at": "2024-09-15T04:12:07Z"
+            },
+            {
+              "id": "5d4c3b2a-1908-4f7e-8d5c-4b3a21908f7e",
+              "name": "All accounts - annual",
+              "granularity": "yearly",
+              "amount": 900000,
+              "currency": "USD",
+              "actual_spend": 612905.44,
+              "forecasted_spend": 884120.75,
+              "start_date": "2024-01-01",
+              "end_date": "2024-12-31",
+              "created_at": "2023-12-20T13:45:00Z",
+              "updated_at": "2024-09-15T04:12:07Z"
+            }
+          ],
+          "pagination": {
+            "next": null,
+            "previous": null,
+            "total": 3
+          }
+        }
+    http_version: null
+  recorded_at: Mon, 16 Sep 2024 12:00:00 GMT
+recorded_with: VCR 6.4.0

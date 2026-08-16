@@ -54,3 +54,43 @@ build-iPhoneSimulator/
 
 # Used by RuboCop. Remote config files pulled in from inherit_from directive.
 # .rubocop-https?--*
+
+# ---------------------------------------------------------------------------
+# Workato Connector SDK
+# ---------------------------------------------------------------------------
+
+# Credentials. `workato edit settings.yaml.enc` writes the encryption key to
+# master.key — losing it is unrecoverable, committing it defeats encryption.
+master.key
+
+# Connection settings, plaintext and encrypted. settings.yaml.example is the
+# committed template; these two hold real API keys and must never be pushed.
+settings.yaml
+settings.yaml.enc
+
+# Local CLI state, caches, and OAuth2 token store written by `workato exec`.
+.workato/
+
+# VCR cassettes recorded against the live CloudZero API. These capture real
+# request headers (including Authorization) and response bodies. Record and
+# scrub deliberately before ever checking one in.
+tape_library/
+
+# Build/output artifacts
+*.zip
+.rubocop_cache/
+/log/
+
+# Environment files that may hold CLOUDZERO_API_KEY
+.env
+.env.*
+!.env.example
+
+# Editor and OS cruft
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+*~

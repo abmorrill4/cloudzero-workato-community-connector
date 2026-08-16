@@ -1,0 +1,65 @@
+# ---------------------------------------------------------------------------
+# settings.yaml.example — CloudZero connector credentials (TEMPLATE ONLY)
+# ---------------------------------------------------------------------------
+#
+# This file is a committed, credential-free example. Do NOT put real keys here.
+#
+# The connector's connection has two fields:
+#
+#   api_key   CloudZero API key. Create one at
+#             https://app.cloudzero.com/organization/api-keys
+#             Sent to the API as the `Authorization` header.
+#   api_host  Base URL of the CloudZero API. Defaults to
+#             https://api.cloudzero.com — override only for a
+#             non-production or region-specific endpoint.
+#
+# ---------------------------------------------------------------------------
+# How to create the real settings file
+# ---------------------------------------------------------------------------
+#
+# The `workato` CLI reads credentials from an ENCRYPTED file, settings.yaml.enc,
+# unlocked by a master.key. Both are gitignored — never commit either one.
+#
+#   1. cp settings.yaml.example settings.yaml   # then fill in real values
+#   2. workato edit settings.yaml.enc           # creates master.key + .enc file
+#                                               # (paste the YAML into $EDITOR)
+#   3. rm settings.yaml                         # delete the plaintext copy
+#
+# Then run actions against it:
+#
+#   workato exec actions.get_costs \
+#     --settings=settings.yaml.enc \
+#     --connection=cloudzero \
+#     --input=fixtures/actions/get_costs/input.json
+#
+# If you skip encryption, `workato exec --settings=settings.yaml` reads this
+# same plaintext format directly — convenient locally, but settings.yaml is
+# gitignored for exactly that reason.
+#
+# ---------------------------------------------------------------------------
+# Form 1 — NAMED connection (recommended)
+# ---------------------------------------------------------------------------
+# Top-level key names the connection; pass it with `--connection=cloudzero`.
+# Multiple named blocks can live side by side (e.g. prod and sandbox).
+
+cloudzero:
+  api_key: your-cloudzero-api-key-here
+  api_host: https://api.cloudzero.com
+
+# A second named connection, for switching environments:
+#
+# cloudzero_sandbox:
+#   api_key: your-sandbox-api-key-here
+#   api_host: https://api.cloudzero.com
+
+# ---------------------------------------------------------------------------
+# Form 2 — FLAT connection
+# ---------------------------------------------------------------------------
+# The gem also accepts the fields at the top level, with no connection name.
+# Use this when the file holds exactly one connection; omit `--connection`.
+#
+# api_key: your-cloudzero-api-key-here
+# api_host: https://api.cloudzero.com
+#
+# Pick ONE form per file. Mixing a named block and flat keys in the same
+# file is ambiguous — the flat keys will not be found under a name.
