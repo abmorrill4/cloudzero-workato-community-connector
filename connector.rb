@@ -5,6 +5,22 @@
 # outside the hash.
 #
 # -----------------------------------------------------------------------------
+# PROVENANCE OF EVERY API CLAIM IN THIS FILE (read this first)
+# -----------------------------------------------------------------------------
+# This connector was built WITHOUT access to a live CloudZero account. Every
+# statement about CloudZero's API here comes from documents, not from traffic:
+#   * CloudZero's published OpenAPI spec,
+#   * CloudZero's official adaptor source (cloudzero-anycost-example,
+#     cloudzero-litellm-toolkit),
+#   * docs.cloudzero.com.
+# NOTHING in this file has been observed on the wire against api.cloudzero.com.
+# Where a comment says "documented", that means "stated in one of the sources
+# above". Statements about the Workato SDK itself are a different matter: those
+# were read from the workato-connector-sdk gem's source (1.3.19) and are
+# exercised by this connector's specs, which run under WebMock with real network
+# access disabled.
+#
+# -----------------------------------------------------------------------------
 # THREE CONTRACT POINTS THAT ARE EASY TO "FIX" INTO BUGS
 # -----------------------------------------------------------------------------
 #
@@ -24,7 +40,7 @@
 #    fetch_cost_page for how the repeats are built, and why.
 #
 # -----------------------------------------------------------------------------
-# ERROR HANDLING AND RETRIES: HOW THE TWO INTERACT (verified, SDK 1.3.19)
+# ERROR HANDLING AND RETRIES: HOW THE TWO INTERACT (SDK gem 1.3.19)
 # -----------------------------------------------------------------------------
 # Every request in this connector routes failures through call(:handle_error,
 # code, body) so recipe builders get one actionable message instead of a raw
@@ -37,7 +53,9 @@
 # keys on the `RequestFailedError` that would otherwise have been raised, so a
 # matched error is NEVER retried -- `retry_on_response` becomes dead config.
 #
-# Confirmed empirically against a live socket with SDK 1.3.19:
+# Asserted by this connector's specs against SDK gem 1.3.19, with the responses
+# stubbed by WebMock and real network access disabled - no live socket, and no
+# real CloudZero response, is involved:
 #   .after_error_response(/.*/)         -> 429 handled, 1 request,  no retry
 #   .after_error_response(400, 401...)  -> 429 unhandled, 2 requests, retried
 #
@@ -78,9 +96,9 @@
         control_type: 'password',
         optional: false,
         hint: 'Create or copy a key in the CloudZero console under ' \
-              '<b>Settings &rarr; API Keys</b>. The value is sent verbatim in the ' \
-              'Authorization header on every request, so paste the key only - do not ' \
-              'add a "Bearer" prefix yourself.'
+              '<b>Settings &rarr; API Keys</b>. The value becomes the whole Authorization ' \
+              'header on every request (surrounding whitespace is trimmed for you), so ' \
+              'paste the key only - do not add a "Bearer" prefix yourself.'
       },
       {
         name: 'api_host',
@@ -98,15 +116,21 @@
       type: 'custom_auth',
 
       # CloudZero expects the RAW API key as the entire Authorization header value.
-      # There is NO 'Bearer ' prefix - adding one produces 401/403.
+      # There is NO 'Bearer ' prefix - adding one should be expected to fail
+      # authentication (that failure has not been observed here, see PROVENANCE).
       #
       # Prior art disagrees on this point, so to be explicit:
       #   - cloudzero-litellm-toolkit sends "Bearer <key>"
       #   - cloudzero-anycost-example sends the raw "<key>"
-      # The verified CloudZero API v2 contract this connector is built against uses the
-      # RAW form, so we follow cloudzero-anycost-example. Do not "fix" this to Bearer.
+      # The documented contract this connector is built against (CloudZero's published
+      # OpenAPI security scheme plus the majority of its official adaptor source; not
+      # observed against a live API) uses the RAW form, so we follow
+      # cloudzero-anycost-example. Do not "fix" this to Bearer.
+      #
+      # The key is stripped: a value pasted with a trailing newline or space would
+      # otherwise be sent verbatim and fail as a credential error with no hint why.
       apply: lambda do |connection|
-        headers('Authorization' => connection['api_key'])
+        headers('Authorization' => connection['api_key'].to_s.strip)
       end
     },
 
@@ -123,10 +147,11 @@
   # TEST
   # ---------------------------------------------------------------------------
   # GET /v2/billing/dimensions is deliberately chosen as the connection test target.
-  # It is a cheap metadata lookup that is NOT counted against the hard
-  # 60-requests-per-DAY budget that applies to /v2/billing/costs. Testing against the
-  # Cost API would let repeated "Connect" clicks silently burn a customer's entire
-  # daily cost-query quota, so never point this at /v2/billing/costs.
+  # It is a cheap metadata lookup, and the documented 60-requests-per-DAY budget is
+  # described for /v2/billing/costs only - no source says dimensions shares it (an
+  # inference, not a documented guarantee). Testing against the Cost API would let
+  # repeated "Connect" clicks silently burn a customer's entire daily cost-query
+  # quota, so never point this at /v2/billing/costs.
   test: lambda do |_connection|
     response = get('/v2/billing/dimensions')
                .after_error_response(/.*/) do |code, body, _headers, message|
@@ -136,7 +161,8 @@
     # Reading the payload is what actually SENDS the request. The SDK's request object is
     # a lazy delegator that only performs the call when something reads from it, so a bare
     # `get(...)` whose result is discarded would let the connection test pass green without
-    # ever contacting CloudZero. Verified against workato-connector-sdk 1.3.19.
+    # ever contacting CloudZero. Read from workato-connector-sdk 1.3.19 and covered by
+    # this connector's specs (WebMock stubs, network disabled).
     { 'dimensions' => Array(response['data']).length }
   end,
 
@@ -158,8 +184,9 @@
           '<br>&bull; <b>Rate limit.</b> <b>/v2/billing/costs</b> is capped at a hard ' \
           '<b>60 requests per day</b> for the whole organization, with a 30 second ' \
           'timeout per request. That budget is shared with every other recipe using ' \
-          'this connection, so do not put a cost query on a fast schedule. Other ' \
-          'endpoints (dimensions, insights, budgets) are not on that budget.' \
+          'this connection, so do not put a cost query on a fast schedule. CloudZero ' \
+          'documents that limit for the cost endpoint only - other endpoints ' \
+          '(dimensions, insights, budgets) are not described as sharing it.' \
           '<br>&bull; <b>Filters.</b> On <b>/v2/billing/costs</b> the ' \
           '<code>filters</code> query parameter is a <i>single JSON-encoded object</i>, ' \
           'not bracket parameters - <code>filters={"CloudProvider":["AWS"]}</code>, ' \
@@ -316,9 +343,12 @@
               '<b>Max pages</b> (default 5) is a deliberate circuit breaker - raise it only when ' \
               'you know the pull is worth the quota. Long pulls checkpoint and re-invoke ' \
               'themselves, so they survive the platform per-invocation time limit; each page is ' \
-              'fetched exactly once across re-invocations. If the cap is hit before the data runs ' \
+              'fetched exactly once across re-invocations. Because the platform allows only a ' \
+              'limited number of re-invocations, <b>one run can fetch at most 18 pages</b> ' \
+              '(3 pages per invocation across 6 invocations) and a higher Max pages is clamped ' \
+              'to 18. If the cap is hit before the data runs ' \
               'out, <b>Truncated</b> is true and <b>Next cursor</b> holds the cursor to resume ' \
-              'from (valid 24 hours).<br><br>' \
+              'from (valid 24 hours) - run the action again with that cursor to continue.<br><br>' \
               'The job payload grows with <b>Max pages</b>: each page holds up to 10,000 records ' \
               'and fans out to one row per group per timestamp, so a large pull returns a large ' \
               'result. Prefer a coarser granularity over a bigger page budget.',
@@ -326,6 +356,10 @@
       },
 
       input_fields: lambda do |_object_definitions|
+        # Same derived ceiling the execute lambda enforces, so the UI never advertises a
+        # page count the action cannot actually reach. See methods.cost_page_budget.
+        page_cap = call(:cost_page_budget)['max_pages']
+
         [
           { name: 'start_date', label: 'Start date', type: 'date_time', control_type: 'date',
             optional: false, sticky: true,
@@ -357,12 +391,15 @@
             hint: 'Map of dimension name to a LIST of values, e.g. ' \
                   '{"CloudProvider":["AWS"],"Service":["AmazonS3"]}. Sent as a single ' \
                   'JSON-encoded <b>filters</b> query parameter.' },
-          { name: 'max_pages', label: 'Max pages', type: 'integer', control_type: 'integer',
-            optional: true, default: 5, sticky: true,
+          { name: 'max_pages', label: "Max pages (up to #{page_cap})", type: 'integer',
+            control_type: 'integer', optional: true, default: 5, sticky: true,
             hint: 'Safety cap on how many pages (= how many API requests) this action may ' \
                   'issue. CloudZero enforces a HARD limit of 60 cost requests per DAY for the ' \
                   'whole account, so an unbounded loop can exhaust a full day of quota in one ' \
-                  'job. Default 5, maximum 60. Each page holds up to 10,000 records.' },
+                  "job. Default 5. Values above #{page_cap} are clamped to #{page_cap}, which " \
+                  'is the most pages one run can fetch before the platform stops re-invoking ' \
+                  'it. Each page holds up to 10,000 records. If the data outlasts the cap, ' \
+                  '<b>Truncated</b> comes back true with a <b>Next cursor</b> to resume from.' },
           { name: 'cursor', label: 'Start from cursor', type: 'string', control_type: 'text',
             optional: true,
             hint: 'Optional: resume a truncated pull from a previously returned Next cursor.' }
@@ -372,14 +409,21 @@
       execute: lambda do |_connection, input, _eis, _eos, continue|
         continue ||= {}
 
+        # Yield back to the platform every few pages so a large pull is never killed by the
+        # per-invocation time limit (each page can take up to the API's 30s timeout). The
+        # number of yields is finite, so the two numbers together decide how many pages a
+        # single run can actually reach - see methods.cost_page_budget for the arithmetic.
+        budget = call(:cost_page_budget)
+        pages_per_invocation = budget['pages_per_invocation']
+        reachable_pages = budget['max_pages']
+
         max_pages = (input['max_pages'] || 5).to_i
         max_pages = 5 if max_pages < 1
-        # Never let a recipe spend more than a full day of cost quota in one action run.
-        max_pages = 60 if max_pages > 60
-
-        # Yield back to the platform every few pages so a large pull is never killed by the
-        # per-invocation time limit (each page can take up to the API's 30s timeout).
-        pages_per_invocation = 3
+        # Clamp to the REACHABLE ceiling, not to the daily quota. Allowing more would let a
+        # run spend 20+ of the 60/day cost quota and then die with "Max number of reinvokes
+        # ... reached", returning nothing at all - the worst of both outcomes. Stopping at
+        # the cap instead returns every page fetched so far with truncated = true.
+        max_pages = reachable_pages if max_pages > reachable_pages
 
         state = {
           'rows' => Array(continue['rows']),
@@ -417,6 +461,11 @@
           break if pages_this_invocation >= pages_per_invocation
         end
 
+        # Because max_pages can never exceed `reachable_pages`, this re-invocation can never
+        # be the one that overruns the platform's reinvoke ceiling: the pages_fetched test
+        # falls false first. So the run always lands here with a real result, and
+        # `truncated` (cursor still present after the cap) is what tells a caller
+        # "valid but incomplete - resume from next_cursor" rather than "complete".
         if state['cursor'].present? && state['pages_fetched'] < max_pages
           reinvoke_after(seconds: 5, continue: state)
         else
@@ -443,10 +492,15 @@
             hint: 'Number of API requests spent against the 60/day cost quota.' },
           { name: 'total', type: 'integer' },
           { name: 'next_cursor', type: 'string',
-            hint: 'Present only when the pull stopped at Max pages. Valid 24 hours.' },
+            hint: 'Present only when the pull stopped at Max pages. Valid 24 hours - feed ' \
+                  'it back into <b>Start from cursor</b> to continue.' },
           { name: 'truncated', type: 'boolean',
-            hint: 'True when Max pages stopped the pull before CloudZero ran out of data.' },
-          { name: 'max_pages', type: 'integer' }
+            hint: 'True when Max pages stopped the pull before CloudZero ran out of data. ' \
+                  'The rows returned are valid, just incomplete; false means the pull ' \
+                  'reached the end of the data.' },
+          { name: 'max_pages', type: 'integer',
+            hint: 'The cap actually applied after clamping (never more than 18, the most ' \
+                  'pages one run can fetch).' }
         ]
       end,
 
@@ -487,8 +541,8 @@
         body: 'Returns the dimensions that are valid in <b>Group by</b> and in the ' \
               '<b>filters</b> map. Use the <b>ID</b> of a dimension as the group_by value - that ' \
               'is also the key CloudZero uses in the <code>group</code> hash of a cost response. ' \
-              'This endpoint is cheap and does NOT count against the 60-request-per-day cost ' \
-              'budget.',
+              'This endpoint is cheap, and the 60-request-per-day limit is documented for ' \
+              '<b>/v2/billing/costs</b> only - nothing says dimensions shares that budget.',
         learn_more_url: 'https://docs.cloudzero.com/reference/dimensions'
       },
 
@@ -538,9 +592,9 @@
         }
       end,
 
-      # TIER B: cheap, idempotent, and off the 60/day cost budget, so a 429 here is a
-      # genuine short-term throttle worth retrying. Client errors fail fast with a
-      # curated message instead.
+      # TIER B: cheap, idempotent, and not documented as being on the 60/day cost budget,
+      # so a 429 here is most likely a short-term throttle worth retrying. Client errors
+      # fail fast with a curated message instead.
       retry_on_response: [429, 500, 502, 503, 504],
       retry_on_request: ['GET'],
       max_retries: 3
@@ -550,8 +604,8 @@
     # INSIGHTS AND BUDGETS (read-only)
     #
     # Deliberately read-only: this connector will not create, mutate or
-    # dismiss an insight or a budget. Neither endpoint is on the 60/day cost
-    # budget, so both are TIER B.
+    # dismiss an insight or a budget. Neither endpoint is documented as being on
+    # the 60/day cost budget, so both are TIER B.
     #########################################################################
 
     list_insights: {
@@ -560,8 +614,9 @@
       description: "List <span class='provider'>insights</span> in <span class='provider'>CloudZero</span>",
       help: {
         body: 'Returns one page of insights from <b>GET /v2/insights</b>. Paging is ' \
-              'page / page_size based. This endpoint is not part of the 60 requests ' \
-              'per day budget that applies to <b>/v2/billing/costs</b>.'
+              'page / page_size based. The 60-requests-per-day limit is documented for ' \
+              '<b>/v2/billing/costs</b> only - this endpoint is not described as sharing ' \
+              'that budget.'
       },
 
       input_fields: lambda do |_object_definitions|
@@ -869,7 +924,7 @@
             of: 'object',
             optional: false,
             # extends_schema lets a recipe author add CBF columns beyond the six
-            # confirmed ones at design time; normalize_cbf_row passes any extra
+            # documented ones at design time; normalize_cbf_row passes any extra
             # slash-namespaced key through verbatim, so dynamically built rows
             # work too.
             extends_schema: true,
@@ -889,16 +944,21 @@
                 "got '#{month}'.")
         end
 
-        operation = input['operation'].presence || 'replace_hourly'
+        # Blank falls back to the ADDITIVE mode, matching the field default. Defaulting a
+        # blank to replace_hourly would let an unset field (or an empty datapill) silently
+        # delete a month of the customer's cost history - destructive-by-default is a
+        # footgun, so the destructive mode must always be an explicit choice.
+        operation = input['operation'].presence || 'sum'
         unless %w[replace_hourly sum].include?(operation)
-          error("Unsupported operation '#{operation}'. Use 'replace_hourly' (replaces " \
-                "every existing row for #{month}) or 'sum' (appends).")
+          error("Unsupported operation '#{operation}'. Use 'sum' (appends; the default) " \
+                "or 'replace_hourly' (replaces every existing row for #{month}).")
         end
 
         rows = Array.wrap(input['data']).map { |row| call(:normalize_cbf_row, row) }
         if rows.blank?
-          error("CBF rows is empty. Sending an empty 'replace_hourly' drop would wipe " \
-                "all existing cost data for #{month}, so this action refuses to send it.")
+          error("CBF rows is empty, so there is nothing to send. In particular, an empty " \
+                "'replace_hourly' drop would wipe all existing cost data for #{month}, so " \
+                'this action refuses to send it.')
         end
 
         payload = {
@@ -937,25 +997,32 @@
             hint: 'True when this job overwrote the month rather than appending to it.'
           },
           { name: 'http_status', type: 'integer' },
-          { name: 'response', type: 'object', properties: [
-            { name: 'month' },
-            { name: 'operation' },
-            { name: 'record_count', type: 'integer' },
-            { name: 'status' },
-            { name: 'message' }
-          ] }
+          { name: 'response', type: 'object',
+            hint: 'CloudZero\'s response body, passed through unchanged. These properties ' \
+                  'are modelled from the published documentation, not from an observed ' \
+                  'response, so treat <b>HTTP status</b> as the reliable signal.',
+            properties: [
+              { name: 'month' },
+              { name: 'operation' },
+              { name: 'record_count', type: 'integer' },
+              { name: 'status' },
+              { name: 'message' }
+            ] }
         ]
       end,
 
+      # The sample deliberately shows the SAFE additive mode. A sample is the
+      # first thing a recipe author reads, and showcasing replace_hourly here
+      # would advertise the destructive path as the normal one.
       sample_output: lambda do |_connection, _input|
         {
           'connection_id' => 'cz-anycost-1234',
           'month' => '2024-09',
-          'operation' => 'replace_hourly',
+          'operation' => 'sum',
           'rows_sent' => 2,
-          'replaced_existing_data' => true,
+          'replaced_existing_data' => false,
           'http_status' => 201,
-          'response' => { 'month' => '2024-09', 'operation' => 'replace_hourly',
+          'response' => { 'month' => '2024-09', 'operation' => 'sum',
                           'record_count' => 2, 'status' => 'accepted' }
         }
       end
@@ -972,10 +1039,12 @@
     # DELETEs are TIER B, because "delete X" converges on the same terminal
     # state however many times it runs.
     #
-    # NOTE: the request BODY envelope is not part of the verified contract -
-    # only the endpoints are. All four calls send { "records": [ ... ] }.
-    # If CloudZero turns out to want a different envelope, the change is
-    # confined to the .payload('records' => records) lines below.
+    # NOTE: the request BODY envelope is NOT documented - only the endpoint paths
+    # are. All four calls send { "records": [ ... ] }, which is this connector's
+    # inference, and the response shape is likewise unknown (which is why every
+    # response is passed through as an untyped `response` object). If CloudZero
+    # turns out to want a different envelope, the change is confined to the
+    # .payload('records' => records) lines below.
     #########################################################################
 
     send_unit_metric_telemetry: {
@@ -985,7 +1054,12 @@
                    "<span class='provider'>CloudZero</span>",
       help: 'Appends telemetry records to the named stream. Records are additive: ' \
             're-running this job with the same records sends them again. The stream is ' \
-            'created on first write if it does not exist yet.',
+            'created on first write if it does not exist yet.<br><br>' \
+            '<b>Inferred, not documented:</b> CloudZero documents the endpoint path but ' \
+            'not its request envelope or its response body. This action sends ' \
+            '<code>{"records": [ ... ]}</code> and hands back whatever CloudZero returns ' \
+            'under <b>Response</b> untouched, so treat <b>HTTP status</b> - not any ' \
+            'accepted/record count - as the signal that the write landed.',
 
       input_fields: lambda do |object_definitions|
         [
@@ -1032,9 +1106,13 @@
       output_fields: lambda do |_object_definitions|
         [
           { name: 'stream_name' },
-          { name: 'records_sent', type: 'integer' },
+          { name: 'records_sent', type: 'integer',
+            hint: 'How many records this job SENT. CloudZero does not document an ' \
+                  'accepted-count in the response, so this is not a confirmation count.' },
           { name: 'http_status', type: 'integer' },
-          { name: 'response', type: 'object', properties: [{ name: 'message' }] }
+          { name: 'response', type: 'object', properties: [{ name: 'message' }],
+            hint: 'Whatever CloudZero returned, passed through unchanged. The response ' \
+                  'shape is not documented, so the sample is illustrative only.' }
         ]
       end,
 
@@ -1057,7 +1135,11 @@
       description: "Delete <span class='provider'>unit metric telemetry</span> records " \
                    "from <span class='provider'>CloudZero</span>",
       help: 'Deletes the supplied records from the stream. The stream itself survives - ' \
-            'use <b>Delete telemetry stream</b> to remove the stream as well.',
+            'use <b>Delete telemetry stream</b> to remove the stream as well.<br><br>' \
+            '<b>Inferred, not documented:</b> CloudZero documents the endpoint path but ' \
+            'not its request envelope or its response body. This action sends ' \
+            '<code>{"records": [ ... ]}</code> and passes the response through as-is, so ' \
+            'no deleted-count is available - judge the outcome by <b>HTTP status</b>.',
 
       input_fields: lambda do |object_definitions|
         [
@@ -1106,9 +1188,14 @@
       output_fields: lambda do |_object_definitions|
         [
           { name: 'stream_name' },
-          { name: 'records_submitted', type: 'integer' },
+          { name: 'records_submitted', type: 'integer',
+            hint: 'How many records this job SUBMITTED for deletion. CloudZero does not ' \
+                  'document a deleted-count in the response, so this is not a ' \
+                  'confirmation count.' },
           { name: 'http_status', type: 'integer' },
-          { name: 'response', type: 'object', properties: [{ name: 'message' }] }
+          { name: 'response', type: 'object', properties: [{ name: 'message' }],
+            hint: 'Whatever CloudZero returned, passed through unchanged. The response ' \
+                  'shape is not documented, so the sample is illustrative only.' }
         ]
       end,
 
@@ -1167,9 +1254,13 @@
       output_fields: lambda do |_object_definitions|
         [
           { name: 'stream_name' },
-          { name: 'deleted', type: 'boolean' },
+          { name: 'deleted', type: 'boolean',
+            hint: 'True when the request came back without an error - CloudZero does not ' \
+                  'document a confirmation body to check.' },
           { name: 'http_status', type: 'integer' },
-          { name: 'response', type: 'object', properties: [{ name: 'message' }] }
+          { name: 'response', type: 'object', properties: [{ name: 'message' }],
+            hint: 'Whatever CloudZero returned, passed through unchanged. The response ' \
+                  'shape is not documented, so the sample is illustrative only.' }
         ]
       end,
 
@@ -1196,7 +1287,11 @@
       help: 'Writes allocation telemetry to the named stream. The <b>Operation</b> input ' \
             'picks the endpoint: <b>sum</b> adds these records to what is already ' \
             'stored, <b>replace</b> overwrites the matching stored records with these ' \
-            'ones.',
+            'ones.<br><br>' \
+            '<b>Inferred, not documented:</b> CloudZero documents the endpoint paths but ' \
+            'not their request envelope or response body. This action sends ' \
+            '<code>{"records": [ ... ]}</code> and passes the response through as-is, so ' \
+            'judge the outcome by <b>HTTP status</b> rather than by any count in it.',
 
       input_fields: lambda do |object_definitions|
         [
@@ -1264,9 +1359,12 @@
         [
           { name: 'stream_name' },
           { name: 'operation' },
-          { name: 'records_sent', type: 'integer' },
+          { name: 'records_sent', type: 'integer',
+            hint: 'How many records this job SENT, not a count CloudZero acknowledged.' },
           { name: 'http_status', type: 'integer' },
-          { name: 'response', type: 'object', properties: [{ name: 'message' }] }
+          { name: 'response', type: 'object', properties: [{ name: 'message' }],
+            hint: 'Whatever CloudZero returned, passed through unchanged. The response ' \
+                  'shape is not documented, so the sample is illustrative only.' }
         ]
       end,
 
@@ -1292,7 +1390,11 @@
       help: 'Deletes the supplied allocation telemetry records. CloudZero exposes this ' \
             'as a <b>POST</b> to <code>/delete</code>, not an HTTP DELETE - which is why ' \
             'this action does not auto-retry (see the retry notes at the top of the ' \
-            'connector source).',
+            'connector source).<br><br>' \
+            '<b>Inferred, not documented:</b> the request envelope ' \
+            '<code>{"records": [ ... ]}</code> and the response body are this ' \
+            "connector's assumption, so there is no deleted-count to check - judge the " \
+            'outcome by <b>HTTP status</b>.',
 
       input_fields: lambda do |object_definitions|
         [
@@ -1341,9 +1443,14 @@
       output_fields: lambda do |_object_definitions|
         [
           { name: 'stream_name' },
-          { name: 'records_submitted', type: 'integer' },
+          { name: 'records_submitted', type: 'integer',
+            hint: 'How many records this job SUBMITTED for deletion. CloudZero does not ' \
+                  'document a deleted-count in the response, so this is not a ' \
+                  'confirmation count.' },
           { name: 'http_status', type: 'integer' },
-          { name: 'response', type: 'object', properties: [{ name: 'message' }] }
+          { name: 'response', type: 'object', properties: [{ name: 'message' }],
+            hint: 'Whatever CloudZero returned, passed through unchanged. The response ' \
+                  'shape is not documented, so the sample is illustrative only.' }
         ]
       end,
 
@@ -1378,9 +1485,9 @@
       help: {
         body: 'Polls <b>GET /v2/insights</b> and emits insights whose update ' \
               'timestamp is newer than the last one seen. ' \
-              '<b>Assumption:</b> it is NOT confirmed that this endpoint supports ' \
-              'sorting or filtering by <code>updated_at</code> - only ' \
-              '<code>page</code> and <code>page_size</code> are verified - so this ' \
+              '<b>Assumption:</b> only <code>page</code> and <code>page_size</code> ' \
+              'appear in CloudZero\'s published spec for this endpoint - there is no ' \
+              'documented way to sort or filter by <code>updated_at</code> - so this ' \
               'trigger walks pages and filters client-side. Each poll fetches at ' \
               'most <i>Max pages per poll</i> pages and resumes from where it ' \
               'stopped on the next poll.'
@@ -1436,9 +1543,9 @@
       help: {
         body: 'Polls <b>GET /v2/budgets</b> and emits budgets whose update ' \
               'timestamp is newer than the last one seen. ' \
-              '<b>Assumption:</b> it is NOT confirmed that this endpoint supports ' \
-              'sorting or filtering by <code>updated_at</code> - only ' \
-              '<code>page</code> and <code>page_size</code> are verified - so this ' \
+              '<b>Assumption:</b> only <code>page</code> and <code>page_size</code> ' \
+              'appear in CloudZero\'s published spec for this endpoint - there is no ' \
+              'documented way to sort or filter by <code>updated_at</code> - so this ' \
               'trigger walks pages and filters client-side.'
       },
 
@@ -1515,11 +1622,16 @@
     #   get('/v2/billing/costs')
     #     .params(params)
     #     .after_error_response(/.*/) do |code, body, _headers, message|
-    #       call(:handle_error, code, body, message)
+    #       call(:handle_error, code, body, message, '/v2/billing/costs')
     #     end
     #
     # `body` may arrive as a parsed Hash or as a raw String; both are handled.
-    handle_error: lambda do |code, body, message = nil|
+    #
+    # `path` is OPTIONAL and only affects the 429 branch: the daily cost budget is
+    # documented for /v2/billing/costs alone, so only a caller that names that path gets
+    # the "60 per day" story. Trigger polls, metadata reads and telemetry writes leave it
+    # nil and get a generic throttle message instead of one that contradicts itself.
+    handle_error: lambda do |code, body, message = nil, path = nil|
       status = code.to_i
 
       parsed =
@@ -1549,19 +1661,30 @@
 
       case status
       when 429
-        # SPECIAL CASE: the Cost API budget is per DAY, not per minute, so a generic
-        # "back off and retry" message is actively misleading here. Name the real limit.
-        error('CloudZero rate limit reached (HTTP 429). GET /v2/billing/costs is ' \
-              'capped at a HARD LIMIT OF 60 REQUESTS PER DAY for your entire ' \
-              'CloudZero organization (30 second timeout per request), and that daily ' \
-              'budget is shared by every recipe, every user, and every automatic ' \
-              'retry. Retrying in a few minutes will not help - the quota resets ' \
-              'daily. Instead: widen the date range and use a coarser granularity so ' \
-              'one call returns more data, run cost queries on a slow schedule ' \
-              '(hourly at most), and cache or store the results rather than re-' \
-              'querying. Note that /v2/billing/dimensions, /v2/insights and ' \
-              '/v2/budgets are NOT on the 60/day cost budget. CloudZero said: ' \
-              "#{detail}")
+        # SPECIAL CASE, and only for the Cost API: its documented budget is per DAY, not
+        # per minute, so a generic "back off and retry" message is actively misleading
+        # there. Everywhere else (trigger polls on /v2/insights and /v2/budgets, the
+        # telemetry writes) that story would be flatly wrong, so it is not told.
+        if path.to_s.include?('/billing/costs')
+          error('CloudZero rate limit reached (HTTP 429) on the Cost API. ' \
+                'GET /v2/billing/costs is documented as capped at a HARD LIMIT OF 60 ' \
+                'REQUESTS PER DAY for your entire CloudZero organization (30 second ' \
+                'timeout per request), and that daily budget is shared by every recipe, ' \
+                'every user, and every automatic retry. Retrying in a few minutes will ' \
+                'not help - the quota resets daily. Instead: widen the date range and use ' \
+                'a coarser granularity so one call returns more data, run cost queries on ' \
+                'a slow schedule (hourly at most), and cache or store the results rather ' \
+                'than re-querying. That daily cap is documented for the cost endpoint ' \
+                'only - /v2/billing/dimensions, /v2/insights and /v2/budgets are not ' \
+                "described as sharing it. CloudZero said: #{detail}")
+        else
+          error('CloudZero rate limit reached (HTTP 429). Slow this recipe down - a ' \
+                'longer trigger interval, smaller batches, fewer jobs in parallel - and ' \
+                'try again. A separate and much stricter budget is documented for the ' \
+                'Cost API (GET /v2/billing/costs: 60 requests per DAY for the whole ' \
+                'organization), so if this recipe also queries costs, check that too. ' \
+                "CloudZero said: #{detail}")
+        end
       when 401, 403
         error("CloudZero rejected the credentials (HTTP #{status}). Check that the " \
               'CloudZero API key in this connection is active (console: Settings ' \
@@ -1664,7 +1787,8 @@
     # delegator that performs the call only when something reads from it (the same trap the
     # `test` lambda documents). It also cannot be handed to Hash#merge while unforced --
     # Hash#merge needs an implicit #to_hash, which an unforced delegator does not answer, so
-    # `some_hash.merge(request)` raises TypeError. Verified against SDK 1.3.19.
+    # `some_hash.merge(request)` raises TypeError. Read from the SDK gem 1.3.19 source and
+    # exercised by this connector's specs.
     force_write_result: lambda do |request|
       {
         'http_status' => request['http_status'],
@@ -1750,6 +1874,31 @@
       params.reject { |_key, value| value.nil? || (value.respond_to?(:empty?) && value.empty?) }
     end,
 
+    # The page budget for get_all_costs, DERIVED rather than guessed.
+    #
+    # A long pull yields back to the platform every `pages_per_invocation` pages through
+    # reinvoke_after. The number of those yields is capped: the SDK gem's
+    # dsl/reinvoke_after.rb sets MAX_REINVOKES = 5, so an action gets the initial
+    # invocation plus 5 reinvocations, i.e. 6 invocations in total. Therefore
+    #
+    #   reachable pages = pages_per_invocation * (1 + MAX_REINVOKES) = 3 * (1 + 5) = 18
+    #
+    # Anything advertised beyond that is a trap: the action spends the extra cost-API
+    # quota, then dies with "Max number of reinvokes ... reached" and returns nothing.
+    # The advertised cap must therefore equal this reachable cap.
+    #
+    # NOTE: this is the gem's ceiling. The ceiling enforced by the hosted Workato
+    # platform is not documented here and may differ; if the platform allows more, this
+    # cap is merely conservative - the safe direction for an endpoint with a 60/day quota.
+    cost_page_budget: lambda do
+      pages_per_invocation = 3
+      max_reinvokes = 5 # MAX_REINVOKES in the SDK gem's dsl/reinvoke_after.rb
+      {
+        'pages_per_invocation' => pages_per_invocation,
+        'max_pages' => pages_per_invocation * (1 + max_reinvokes)
+      }
+    end,
+
     # Fetch exactly ONE page of /v2/billing/costs. Every call to this method spends one of
     # the 60 cost requests CloudZero allows per DAY.
     fetch_cost_page: lambda do |params, cursor|
@@ -1759,8 +1908,10 @@
       if cursor.present? && cursor.start_with?('http')
         # CloudZero returns pagination.next as an ABSOLUTE URL that already carries every
         # query param, including the cursor - re-send it verbatim and add nothing.
+        # The 4th argument tells handle_error this failure came from the Cost API, so a 429
+        # gets the 60-per-DAY explanation instead of the generic throttle message.
         get(cursor).after_error_response(/.*/) do |code, body, _headers, message|
-          call(:handle_error, code, body, message)
+          call(:handle_error, code, body, message, '/v2/billing/costs')
         end
       else
         groups = Array(params.delete('group_by')).map { |group| group.to_s.strip }.reject(&:blank?)
@@ -1771,10 +1922,10 @@
         # params serializer bracket-encodes an Array as group_by[]=A, which CloudZero
         # rejects, so the repeats are written into the query string here instead.
         #
-        # VERIFIED against workato-connector-sdk 1.3.19 (Request#build_url): a query
-        # string already present on the URL is preserved verbatim and the .params hash is
-        # appended to it with '&', so repeated keys survive and the scalars still get
-        # proper encoding from the serializer.
+        # Read from workato-connector-sdk 1.3.19 (Request#build_url) and covered by this
+        # connector's specs: a query string already present on the URL is preserved
+        # verbatim and the .params hash is appended to it with '&', so repeated keys
+        # survive and the scalars still get proper encoding from the serializer.
         if groups.present?
           repeats = groups.map { |group| "group_by=#{call(:query_escape, group)}" }
           url = "#{url}?#{repeats.join('&')}"
@@ -1782,11 +1933,12 @@
 
         get(url).params(params)
                 .after_error_response(/.*/) do |code, body, _headers, message|
-                  # TIER A: everything is handled here and nothing is retried. A 429 is the
-                  # 60-per-DAY quota, which a retry cannot beat and every attempt erodes;
-                  # a 400 from a bad date/granularity combination must fail fast for the
-                  # same reason.
-                  call(:handle_error, code, body, message)
+                  # TIER A: everything is handled here and nothing is retried. A 429 is
+                  # the documented 60-per-DAY quota, which a retry cannot beat and every
+                  # attempt erodes; a 400 from a bad date/granularity combination must
+                  # fail fast for the same reason. The path is passed so handle_error
+                  # tells the cost-specific 429 story.
+                  call(:handle_error, code, body, message, '/v2/billing/costs')
                 end
       end
     end,
@@ -1844,11 +1996,12 @@
     #   * Keys stay slash-namespaced exactly as given. Anything already
     #     slash-namespaced - including CBF columns CloudZero adds later - is
     #     passed through verbatim; only underscore/dot spellings of the six
-    #     confirmed columns are rewritten to their canonical slash form.
-    #   * Every cost column is emitted as a STRING decimal ('12', '0.45').
-    #     CloudZero rejects numeric JSON for cost/cost and
-    #     cost/discounted_cost, and BigDecimal#to_s would otherwise produce
-    #     scientific notation like '0.12e2'.
+    #     documented columns are rewritten to their canonical slash form.
+    #   * Every cost column is emitted as a STRING decimal ('12', '0.45'), because
+    #     CBF is documented as an all-strings format (numeric JSON for cost/cost
+    #     and cost/discounted_cost is not what the docs and the official adaptor
+    #     example send). BigDecimal#to_s would otherwise produce scientific
+    #     notation like '0.12e2'.
     #   * Blank values are dropped rather than sent as null.
     normalize_cbf_row: lambda do |row|
       error("Each CBF row must be an object; got #{row.class}: #{row.inspect}") unless row.is_a?(Hash)
@@ -1986,14 +2139,14 @@
 
     # Shared body of both polling triggers.
     #
-    # ASSUMPTION (explicit, unverified): neither GET /v2/insights nor GET /v2/budgets is
-    # confirmed to support an `updated_at` sort or filter parameter. The verified contract
-    # lists only `page` and `page_size`. Consequences, which this implementation is built
-    # around:
+    # ASSUMPTION (explicit, and never tested against a live API): neither GET /v2/insights
+    # nor GET /v2/budgets is documented as supporting an `updated_at` sort or filter
+    # parameter - CloudZero's published spec lists only `page` and `page_size` for them.
+    # Consequences, which this implementation is built around:
     #   1. We cannot ask the API for "records changed since X", so we page through the
     #      collection and compare each record's timestamp against the high-water mark
     #      carried in the closure (client-side filter).
-    #   2. Because the ordering of the collection is also unverified, we must NOT stop
+    #   2. Because the ordering of the collection is also undocumented, we must NOT stop
     #      early on the first "old" record - a newer one could sit on a later page. So a
     #      full sweep means walking every page.
     #   3. A full sweep is therefore chunked: at most `max_pages_per_poll` pages per poll,
@@ -2002,12 +2155,12 @@
     #   4. The high-water mark is only advanced when a sweep COMPLETES. Advancing it
     #      mid-sweep would hide records that live on pages we have not visited yet. Dedup
     #      (id + updated_at) absorbs the overlap that this conservative watermark causes.
-    # If CloudZero later confirms an updated_at filter/sort, replace the page walk with a
+    # If CloudZero later documents an updated_at filter/sort, replace the page walk with a
     # server-side filter and stop-on-first-old-record.
     #
     # End of collection is detected by a short/empty page, because the `pagination` shape
-    # for these two endpoints is unverified. If pagination.next/total are confirmed, that
-    # check is the one line to replace.
+    # for these two endpoints is not documented. If pagination.next/total turn out to be
+    # populated, that check is the one line to replace.
     poll_collection: lambda do |path, input, closure|
       input ||= {}
       closure = {} unless closure.is_a?(Hash)
@@ -2135,8 +2288,9 @@
   object_definitions: {
 
     # Shared pagination block. The exact keys returned by /v2/insights and
-    # /v2/budgets were not verified against live responses; on /v2/billing/costs
-    # `next` and `previous` are full URLs.
+    # /v2/budgets are not described in CloudZero's published spec (and nothing here
+    # was observed on the wire); on /v2/billing/costs the spec shows `next` and
+    # `previous` as full URLs.
     pagination: {
       fields: lambda do |_connection, _config_fields, _object_definitions|
         [
@@ -2156,7 +2310,7 @@
       # i.e. one row per (group, timestamp) pair.
       #
       # Dimension columns are built DYNAMICALLY from GET /v2/billing/dimensions,
-      # which is cheap and explicitly NOT counted against the 60 requests/day
+      # which is cheap and is not documented as counting against the 60 requests/day
       # budget on /v2/billing/costs. If that call fails we degrade to the static
       # fields only - `group` / `group_json` still expose every dimension, so a
       # dimensions outage never breaks a recipe.
@@ -2169,10 +2323,12 @@
             next unless dimension.is_a?(Hash)
 
             # The dimension ID is the key CloudZero uses in a cost response `group`
-            # hash and the value group_by expects - NOT the display name. Confirmed
-            # against spec/fixtures/vcr_cassettes (id 'CloudProvider' <-> name
-            # 'Cloud Provider', group key 'CloudProvider'). Keep this in step with
-            # the `dimensions` pick list.
+            # hash and the value group_by expects - NOT the display name. This follows
+            # the documented examples, which the hand-written fixtures in
+            # spec/fixtures/vcr_cassettes mirror (id 'CloudProvider' <-> name
+            # 'Cloud Provider', group key 'CloudProvider'); those fixtures were built
+            # from the docs, not recorded from a live API. Keep this in step with the
+            # `dimensions` pick list.
             key = dimension['id'].presence || dimension['name']
             next if key.blank?
 
@@ -2211,9 +2367,9 @@
       # POST /v2/connections/billing/anycost/{connection_id}/billing_drops.
       # Field names are the literal slash-namespaced API keys so a row can be
       # sent through verbatim with no rename step. ALL CBF values are STRINGS.
-      # Only these six columns are confirmed; anything else the user needs goes
-      # through `additional_columns`, which normalize_cbf_row folds into the row
-      # as `name => value` pairs.
+      # Only these six columns appear in CloudZero's published CBF documentation;
+      # anything else the user needs goes through `additional_columns`, which
+      # normalize_cbf_row folds into the row as `name => value` pairs.
       # AnyCost Stream is a beta / rep-gated CloudZero feature.
       fields: lambda do |_connection, _config_fields, _object_definitions|
         [
@@ -2280,9 +2436,9 @@
 
     insight: {
       # GET /v2/insights and /v2/insights/{insight_id}.
-      # Only `id` and `name` are confirmed by the contract; the remaining pills come
-      # from the OpenAPI document and from spec/fixtures, and are all optional, so a
-      # missing key is simply nil rather than a recipe failure.
+      # Only `id` and `name` are documented for certain; the remaining pills are
+      # best-effort readings of the OpenAPI document plus spec/fixtures, and are all
+      # optional, so a missing key is simply nil rather than a recipe failure.
       fields: lambda do |_connection, _config_fields, _object_definitions|
         [
           { name: 'id', label: 'Insight ID', type: 'string', optional: true },
@@ -2316,8 +2472,8 @@
 
     budget: {
       # GET /v2/budgets and /v2/budgets/{budget_id}.
-      # Same caveat as `insight`: only id / name are confirmed, everything else is an
-      # optional best-effort pill.
+      # Same caveat as `insight`: only id / name are documented for certain, everything
+      # else is an optional best-effort pill.
       fields: lambda do |_connection, _config_fields, _object_definitions|
         [
           { name: 'id', label: 'Budget ID', type: 'string', optional: true },
@@ -2367,8 +2523,8 @@
       # Unit-metric telemetry record for POST /v1/telemetry/{stream_name}/records
       # and the /v1/telemetry/allocation/{stream_name}/{sum|replace|delete} calls.
       #
-      # ASSUMPTION: the record BODY shape is not part of the verified contract - only
-      # the endpoints are. Field names below use CloudZero's hyphenated telemetry style
+      # ASSUMPTION: the record BODY shape is not documented - only the endpoint paths
+      # are. Field names below use CloudZero's hyphenated telemetry style
       # and every field is optional, so the schema tolerates both a different key set
       # and missing keys.
       #
@@ -2444,7 +2600,8 @@
       ]
     end,
 
-    # STATIC. The seven verified cost_type values for /v2/billing/costs.
+    # STATIC. The seven cost_type values listed for /v2/billing/costs in CloudZero's
+    # published spec.
     cost_types: lambda do |_connection|
       [
         ['Real cost', 'real_cost'],
@@ -2457,12 +2614,13 @@
       ]
     end,
 
-    # STATIC. AnyCost billing drop operations. `replace_hourly` OVERWRITES all
-    # existing data for the target month; `sum` appends to it.
+    # STATIC. AnyCost billing drop operations. `sum` appends to the target month and is
+    # the connector's default; `replace_hourly` OVERWRITES all existing data for that
+    # month and is therefore opt-in only.
     anycost_operations: lambda do |_connection|
       [
-        ['Replace hourly (overwrites all existing data for the month)', 'replace_hourly'],
-        ['Sum (appends to existing data for the month)', 'sum']
+        ['Sum - appends to existing data for the month (default)', 'sum'],
+        ['Replace hourly - DELETES all existing data for the month', 'replace_hourly']
       ]
     end,
 
@@ -2475,8 +2633,8 @@
       ]
     end,
 
-    # DYNAMIC, from GET /v2/billing/dimensions - a cheap endpoint that is NOT counted
-    # against the 60 requests/day budget on /v2/billing/costs.
+    # DYNAMIC, from GET /v2/billing/dimensions - a cheap endpoint that is not documented
+    # as counting against the 60 requests/day budget on /v2/billing/costs.
     #
     # The dimension ID is the VALUE: it is the key that appears in the `group` hash of a
     # costs response, the value group_by expects, and the key expected inside the

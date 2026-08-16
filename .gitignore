@@ -71,9 +71,21 @@ settings.yaml.enc
 # Local CLI state, caches, and OAuth2 token store written by `workato exec`.
 .workato/
 
-# VCR cassettes recorded against the live CloudZero API. These capture real
-# request headers (including Authorization) and response bodies. Record and
-# scrub deliberately before ever checking one in.
+# The VCR cassettes this suite replays live in spec/fixtures/vcr_cassettes/
+# (see `config.cassette_library_dir` in spec/spec_helper.rb) and are
+# INTENTIONALLY TRACKED — the specs run with `record: :none` and cannot pass
+# offline without them. That directory is deliberately NOT ignored here.
+#
+# Cassette secrets are therefore NOT protected by gitignore. They are
+# protected by spec/spec_helper.rb: a `before_record` hook scrubs Authorization
+# and friends to a placeholder, and `assert_cassettes_scrubbed!` runs at load
+# time and raises SecretLeakError if any committed cassette still carries a
+# real-looking credential — so the whole suite refuses to run rather than let a
+# key through. When adding a cassette by hand, scrub it; the guard is a
+# backstop, not a substitute for looking.
+#
+# tape_library/ is not VCR's directory and holds nothing the suite reads; it
+# stays ignored as a scratch spot for raw, unscrubbed recordings.
 tape_library/
 
 # Build/output artifacts

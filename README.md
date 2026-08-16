@@ -139,7 +139,7 @@ Do this instead — **schedule, cache, then fan out:**
 
 ```
 ✅  Scheduled recipe, once or twice a day:
-        1. get_all_costs(group_by: cost center)  ← ONE query, all groups
+        1. get_all_costs(group_by: cost center)  ← ONE query, every group
         2. Write the result to a datastore / table / lookup
                                                   (Workato lookup table, S3,
                                                    a database, Data Tables…)
@@ -149,9 +149,9 @@ Do this instead — **schedule, cache, then fan out:**
 ```
 
 The general rule: **one broad grouped query beats N narrow ones.** CloudZero's
-`group_by` exists precisely so you can get the whole breakdown in a single
-request. If you find yourself filtering to one entity at a time, you are using
-the wrong shape.
+`group_by` exists precisely so you can get the whole breakdown out of one query
+(a handful of pages at worst) instead of one query per entity. If you find
+yourself filtering to one entity at a time, you are using the wrong shape.
 
 **Every page costs a request.** Assume each cursor fetch is one of your 60, so a
 five-page pull is five queries — that is exactly why `get_all_costs` has a
@@ -183,8 +183,8 @@ a deliberate design choice; please don't "improve" the test to hit `costs`.
 
 ## 🔥 Destructive operations
 
-Four things in this connector delete data. None of them is the default path —
-you have to choose each one.
+Five things in this connector delete data. None of them is a default — every one
+has to be chosen.
 
 ### AnyCost: opting in to `replace_hourly`
 
@@ -256,11 +256,28 @@ This connector was built and tested **against hand-authored mocks only, with no
 live CloudZero credentials and no live CloudZero organization.** Nothing in this
 repository is evidence that it works end to end against the real API.
 
+**This section is the authoritative statement of what has and has not been
+verified.** Where anything else — in this README, in the connector source, or in
+help text Workato renders in the recipe editor — reads as more certain than
+this, this section wins, and the discrepancy is a bug worth reporting.
+
+Every API fact in this connector came from one of exactly three places:
+
+1. CloudZero's **published OpenAPI specification** (a document),
+2. the **source code of CloudZero's official adaptors and tooling** on GitHub
+   (`cloudzero-anycost-example`, `cloudzero-litellm-toolkit`, and friends),
+3. **<docs.cloudzero.com>**.
+
+Nothing has ever been observed on the wire against `api.cloudzero.com`. Where
+this project's code or comments say a behaviour is "documented", that means
+"read in one of those three sources" — never "seen in a response".
+
 ### What that actually means
 
-- **Request shapes are asserted.** The specs verify what the connector *sends* —
+- **Request shapes are asserted.** The specs assert what the connector *sends* —
   method, path, headers, query string, JSON body — against expectations written
-  by hand. That part is real testing, and it does catch regressions.
+  by hand, under WebMock with outbound network access disabled. That part is
+  real testing, and it does catch regressions. It is not contact with a server.
 - **Response shapes are derived, not observed.** The mock responses were written
   from CloudZero's published OpenAPI specification and from the source of
   CloudZero's own official adaptors and tooling. They are informed guesses about
@@ -277,10 +294,11 @@ repository is evidence that it works end to end against the real API.
 | --- | --- |
 | Real cost query behavior and pagination | **Unverified.** No real cursor has ever been followed. Multi-page traversal, cursor expiry, and the end-of-data signal are all untested against live data. |
 | A real AnyCost billing drop | **Unverified.** No CBF payload has ever been accepted by CloudZero from this code. `replace_hourly` vs `sum` semantics are documented, not observed. |
-| Telemetry writes (unit-metric, allocation) | **Unverified.** Never confirmed to land, and never confirmed to show up in CloudZero's UI. |
+| Telemetry writes (unit-metric, allocation) | **Unverified.** Never seen to land, and never seen to show up in CloudZero's UI. |
+| Telemetry deletes and stream deletion | **Unverified — and destructive.** The paths, payload shape, and blast radius of `delete_unit_metric_telemetry`, `delete_allocation_telemetry`, and `delete_telemetry_stream` come from CloudZero's published spec only. Nothing has been deleted, so nothing confirms these delete *only* what this README says they delete. Treat them as more dangerous than documented, not less. |
 | Platform field rendering | **Unverified.** How these input/output fields actually render in the Workato recipe editor — pick lists, datapill trees, nested arrays, dynamic schemas — has not been seen in the product UI. |
 | `custom_action` | **Effectively untested.** The `workato-connector-sdk` gem cannot simulate `custom_action` at all, so no local test can exercise it. Treat it as unproven code. |
-| Error and rate-limit handling | **Unverified.** A real 429 from `/v2/billing/costs`, and real CloudZero error bodies, have never been seen. |
+| Error and rate-limit handling | **Unverified.** No real response of any status has ever been received — no 401, no 429, no CloudZero error body. The error messages this connector produces are written against the documented error format, and the specs exercise them with mocked responses under WebMock. |
 | Trigger polling over time | **Unverified.** Cursor/watermark advance across successive real poll cycles is untested. |
 
 **If you are the first person to run this against a real account:** start
@@ -292,8 +310,9 @@ this project can receive.
 
 ## Known discrepancy: `Authorization` header format
 
-CloudZero's own published code is **inconsistent** about how the API key is
-sent, and this bit us:
+Reading CloudZero's own published code turned up an **inconsistency** in how the
+API key is sent. This was found by comparing two repositories, not by getting a
+401 — no request from this connector has ever reached CloudZero:
 
 | Source | Sends |
 | --- | --- |
@@ -304,12 +323,14 @@ Both are official CloudZero repositories. They disagree.
 
 **This connector sends the raw key**, with no `Bearer ` prefix, because that is
 what CloudZero's published OpenAPI security scheme specifies and what the
-majority of CloudZero's own tooling does (the AnyCost example, the UCA tools,
-the telemetry library, and the Azure insights adaptor all send the raw key).
+majority of CloudZero's own published tooling does (the AnyCost example, the UCA
+tools, the telemetry library, and the Azure insights adaptor all send the raw
+key). That is a majority vote among documents — which form the live API actually
+accepts is unverified.
 
 > **Troubleshooting:** if a key you believe is valid returns **401
 > Unauthorized**, try the `Bearer <key>` form **before** concluding the key is
-> bad or revoked. The API may accept either, or may have changed. If `Bearer`
+> bad or revoked. The API may accept either, or may expect only one. If `Bearer`
 > turns out to be required, that is a bug in this connector — please open an
 > issue.
 
@@ -317,12 +338,24 @@ the telemetry library, and the Azure insights adaptor all send the raw key).
 
 ## Local development
 
-Requires Ruby (3.1+; the Workato runtime itself executes on 3.3.6) and, on
-Debian/Ubuntu, the ICU development headers — a transitive dependency of the SDK
-gem needs them to compile:
+Requires **Ruby 3.3 or newer**. This floor comes from the development toolchain,
+not from the connector: `connector.rb` runs on Workato's own interpreter, and the
+`workato-connector-sdk` gem itself only needs 2.7.6. Two gems in the committed
+`Gemfile.lock` set the floor — `activesupport 8.0.5.1` needs >= 3.2, and
+`parallel 2.1.0` (pulled in by `rubocop`) needs >= 3.3. So 3.1 and 3.2 both fail
+at dependency resolution before a single spec runs. To develop on 3.2, pin
+`parallel` below 2.0 and re-resolve the lock. 3.3 also matches the Workato
+production runtime (3.3.6).
+
+You also need the **ICU development headers** first. `workato-connector-sdk`
+depends transitively on `charlock_holmes`, a native extension that compiles
+against them; a clean container has libicu's runtime but not its headers, and
+the gem install fails with `checking for main() in -licui18n... no`. Install
+them **before** `gem install` / `bundle install` — afterwards is too late,
+the build has already failed:
 
 ```bash
-sudo apt-get install -y libicu-dev     # needed by charlock_holmes
+sudo apt-get install -y libicu-dev     # required by charlock_holmes — do this first
 gem install workato-connector-sdk
 bundle install
 ```
@@ -363,8 +396,8 @@ Corrections from anyone with a live CloudZero account are especially welcome —
 particularly real response bodies that contradict what is mocked here. Please
 scrub API keys and any real cost figures from anything you attach.
 
-Run `bundle exec rspec` and `bundle exec rubocop` before opening a PR. CI runs
-both on Ruby 3.1 and 3.3.
+Run `bundle exec rspec` and `bundle exec rubocop` before opening a PR. CI runs on
+Ruby 3.3 only — see the version note above for why lower legs cannot install.
 
 ## Disclaimer
 

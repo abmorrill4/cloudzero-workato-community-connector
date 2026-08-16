@@ -1,7 +1,7 @@
 {
   "connection_id": "3d7a1b9e-5c42-4f88-9a11-0b6e2f4c8d31",
   "month": "2024-09",
-  "operation": "replace_hourly",
+  "operation": "sum",
   "data": [
     {
       "lineitem/type": "Usage",

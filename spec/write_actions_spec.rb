@@ -160,15 +160,91 @@ RSpec.describe 'CloudZero connector write actions' do
     end
 
     describe 'operation' do
-      it "defaults to 'replace_hourly' when the input omits it" do
+      # =======================================================================
+      # SAFETY PROPERTY: the destructive mode is NEVER reachable by accident.
+      #
+      # `replace_hourly` tells CloudZero to DELETE every existing row for the
+      # target month before writing this job's rows. There is no dry run, no
+      # undo, and no idempotency key. `sum` merely appends, so a mistaken `sum`
+      # costs a double-count that can be corrected; a mistaken `replace_hourly`
+      # destroys cost history that the customer may not be able to re-derive.
+      #
+      # The two failure modes are therefore NOT symmetric, which is why the
+      # non-destructive mode is the default and the destructive one must be an
+      # explicit, deliberate choice. These examples pin that asymmetry
+      # directly: every path that does not NAME `replace_hourly` must put
+      # "sum" on the wire, and must never put "replace_hourly" there.
+      #
+      # `.execute` rather than `.invoke`: `operation` is declared optional:
+      # false, so the input schema rejects the omission before the fallback in
+      # the execute lambda is ever reached. A real recipe reaches this path
+      # when the datapill mapped onto Operation resolves to blank at runtime --
+      # which is exactly the accident this property guards against.
+      # =======================================================================
+      #
+      # Both no-`operation`-supplied shapes, driven through one body so neither
+      # can be fixed in isolation while the other silently regresses.
+      {
+        'omitted entirely' => {},
+        'present but blank' => { 'operation' => '' },
+        'present but nil' => { 'operation' => nil },
+        'present but whitespace' => { 'operation' => '   ' }
+      }.each do |shape, operation_input|
+        it "sends 'sum', never 'replace_hourly', when operation is #{shape}" do
+          stub_capture(:post, billing_drop_url, status: 201)
+
+          result = action.execute(
+            settings,
+            { 'connection_id' => connection_id, 'month' => '2024-09',
+              'data' => [minimal_cbf_row] }.merge(operation_input)
+          )
+
+          # The positive half: the non-destructive mode really is what shipped.
+          expect(captured_body['operation']).to eq('sum')
+          expect(result['operation']).to eq('sum')
+          expect(result['replaced_existing_data']).to be(false)
+
+          # The negative half, asserted independently of the positive one. If a
+          # future refactor reintroduces a destructive default, or routes it
+          # through some third spelling, this fails even if the assertions
+          # above were somehow satisfied.
+          expect(captured_body['operation']).not_to eq('replace_hourly')
+          expect(result['replaced_existing_data']).not_to be(true)
+
+          # Nothing anywhere in the serialised request may carry the
+          # destructive keyword -- not the body, not the URL. This is the
+          # assertion that would catch the mode being smuggled through a
+          # query param or a second key instead of `operation`.
+          request = captured.fetch(0)
+          expect(request.body).not_to include('replace_hourly')
+          expect(request.uri.to_s).not_to include('replace_hourly')
+        end
+      end
+
+      # The UI half of the same property. The execute lambda's fallback only
+      # covers a blank value arriving at runtime; the field's declared `default`
+      # is what a recipe author actually gets pre-filled in the editor. Both
+      # must name the non-destructive mode, or the safe fallback is undone by a
+      # destructive pre-selection one click away.
+      it 'declares the non-destructive mode as the field default' do
+        field = connector.actions.send_anycost_billing_drop
+                         .input_fields
+                         .find { |candidate| candidate['name'] == 'operation' }
+
+        expect(field['default']).to eq('sum')
+        expect(field['default']).not_to eq('replace_hourly')
+      end
+
+      # The opt-in half of the same property: making the default safe must not
+      # make the destructive mode unreachable for a recipe that genuinely wants
+      # it. Without this, the specs above could be satisfied by hardcoding
+      # 'sum' and breaking replace_hourly altogether.
+      it "still performs 'replace_hourly' when it is explicitly requested" do
         stub_capture(:post, billing_drop_url, status: 201)
 
-        # .execute rather than .invoke: `operation` is declared optional: false,
-        # so the input schema would reject the omission before the default in the
-        # execute lambda is ever reached. A recipe hits this path when the
-        # datapill mapped onto Operation resolves to blank at runtime.
         result = action.execute(settings,
                                 'connection_id' => connection_id, 'month' => '2024-09',
+                                'operation' => 'replace_hourly',
                                 'data' => [minimal_cbf_row])
 
         expect(captured_body['operation']).to eq('replace_hourly')

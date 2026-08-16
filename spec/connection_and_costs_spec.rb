@@ -398,6 +398,14 @@ RSpec.describe 'CloudZero connector: connection and cost actions' do
       ENV['WAIT_REINVOKE_AFTER'] = previous
     end
 
+    # The page budget the connector itself computes, read from the connector
+    # rather than duplicated here -- the examples below then tie THIS number
+    # back to the installed gem's reinvoke limit, which is what makes the
+    # advertised cap verifiable instead of self-consistent.
+    let(:page_budget) { connector.methods.cost_page_budget }
+    let(:pages_per_invocation) { page_budget['pages_per_invocation'] }
+    let(:reachable_page_ceiling) { page_budget['max_pages'] }
+
     def stub_page(cursor, next_cursor, service)
       base = "#{api_host}/v2/billing/costs"
       body = {
@@ -526,15 +534,167 @@ RSpec.describe 'CloudZero connector: connection and cost actions' do
       expect(output['next_cursor']).to be_nil
     end
 
-    it 'clamps an oversized max_pages down to a single day of quota' do
+    it 'clamps an oversized max_pages down to the reachable ceiling' do
       stub_page(nil, nil, 'only')
 
       output = connector.actions.get_all_costs.execute(
         nil, 'start_date' => '2024-09-01', 'max_pages' => 500
       )
 
-      expect(output['max_pages']).to eq(60)
+      # Not 60. 60 is CloudZero's DAILY REQUEST QUOTA, which is a different
+      # number from how many pages ONE RUN can fetch -- see the
+      # 'advertised page ceiling' block below for why conflating the two
+      # produced an action that promised 60 pages and delivered nothing.
+      expect(output['max_pages']).to eq(reachable_page_ceiling)
       expect(wire_requests.length).to eq(1)
+    end
+
+    # =========================================================================
+    # THE ADVERTISED CEILING MUST EQUAL THE REACHABLE CEILING
+    # =========================================================================
+    # get_all_costs yields back to the platform every `pages_per_invocation`
+    # pages via reinvoke_after, and the number of those yields is finite: the
+    # SDK gem grants the initial invocation plus MAX_REINVOKES more, so
+    #
+    #     reachable pages = pages_per_invocation * (1 + MAX_REINVOKES)
+    #
+    # Advertising any number ABOVE that is not a harmlessly optimistic label,
+    # it is a trap with a real cost. The run burns one of CloudZero's 60
+    # cost-API requests PER DAY for every page it fetches, then hits the
+    # reinvoke wall, raises 'Max number of reinvokes on SDK Gem reached', and
+    # returns NOTHING -- quota spent, no data, account-wide daily budget
+    # damaged. The regression these examples exist to prevent is exactly that:
+    # a cap set from the daily quota (60) rather than from the reinvoke
+    # arithmetic (18).
+    #
+    # MAX_REINVOKES is read out of the INSTALLED GEM rather than hardcoded, so
+    # a gem upgrade that changes the reinvoke budget fails these examples
+    # instead of silently turning the advertised cap back into a lie.
+    # =========================================================================
+    describe 'advertised page ceiling' do
+      let(:gem_max_reinvokes) do
+        Workato::Connector::Sdk::Dsl::ReinvokeAfter.const_get(:MAX_REINVOKES)
+      end
+
+      # Every page the action ever fetches passes through this stub, and the
+      # stream NEVER ends: `pagination.next` always points at another page. So
+      # the only thing that can stop the loop is the action's own cap, which
+      # makes 'how many pages did it fetch' a direct measurement of the
+      # reachable ceiling rather than an artifact of the fixture running out.
+      def stub_endless_stream
+        base = "#{api_host}/v2/billing/costs"
+        stub_request(:get, %r{\Ahttps://api\.cloudzero\.com/v2/billing/costs})
+          .to_return do |_request|
+            {
+              status: 200,
+              headers: { 'Content-Type' => 'application/json' },
+              body: {
+                'data' => [{ 'group' => { 'Service' => 'endless' },
+                             'cost' => [{ 'timestamp' => '2024-09-01T00:00:00Z',
+                                          'value' => 1.0 }] }],
+                'pagination' => { 'next' => "#{base}?cursor=more",
+                                  'previous' => nil, 'total' => 9_999 }
+              }.to_json
+            }
+          end
+      end
+
+      it 'derives the ceiling from the installed gem, not from the daily quota' do
+        expect(gem_max_reinvokes).to eq(5)
+        expect(pages_per_invocation).to eq(3)
+
+        # 3 * (1 + 5) = 18. Pinned against the gem, and explicitly NOT 60.
+        expect(reachable_page_ceiling).to eq(pages_per_invocation * (1 + gem_max_reinvokes))
+        expect(reachable_page_ceiling).to eq(18)
+        expect(reachable_page_ceiling).not_to eq(60)
+      end
+
+      it 'advertises in the UI exactly the ceiling it enforces' do
+        field = connector.actions.get_all_costs
+                         .input_fields
+                         .find { |candidate| candidate['name'] == 'max_pages' }
+
+        # The label a recipe author reads when choosing a value, and the hint
+        # that explains the clamp, must both name the reachable number. A label
+        # promising 60 while the code stops at 18 is the user-visible half of
+        # this bug.
+        expect(field['label']).to include(reachable_page_ceiling.to_s)
+        expect(field['label']).not_to include('60')
+
+        expect(field['hint']).to include("Values above #{reachable_page_ceiling} are clamped")
+
+        # The default must stay well under the ceiling: it is a safety default
+        # for a 60-request-per-day account quota, not a throughput setting.
+        expect(field['default']).to eq(5)
+        expect(field['default']).to be < reachable_page_ceiling
+      end
+
+      it 'actually reaches every page it advertises, without hitting the reinvoke wall' do
+        stub_endless_stream
+
+        # Ask for far more than the ceiling against a stream that never ends.
+        output = connector.actions.get_all_costs.execute(
+          nil, 'start_date' => '2024-09-01', 'max_pages' => 500
+        )
+
+        # The promise and the delivery are the SAME number. Before the fix this
+        # example could not pass in either direction: the action either
+        # advertised 60 and delivered 18, or raised 'Max number of reinvokes'
+        # and delivered nothing at all.
+        expect(output['max_pages']).to eq(reachable_page_ceiling)
+        expect(output['pages_fetched']).to eq(reachable_page_ceiling)
+        expect(output['max_pages']).to eq(output['pages_fetched'])
+
+        # One request per page, no page fetched twice across the re-invocations.
+        expect(wire_requests.length).to eq(reachable_page_ceiling)
+        expect(output['row_count']).to eq(reachable_page_ceiling)
+
+        # Hitting the cap is a graceful stop, not a loss: the caller gets every
+        # row fetched so far plus a cursor to resume from on the next run.
+        expect(output['truncated']).to be(true)
+        expect(output['next_cursor']).to be_present
+      end
+
+      it 'never reports a page budget it cannot deliver, at or past the boundary' do
+        stub_endless_stream
+
+        # One page past the ceiling is the precise regression boundary: it must
+        # be clamped, not honoured.
+        output = connector.actions.get_all_costs.execute(
+          nil, 'start_date' => '2024-09-01', 'max_pages' => reachable_page_ceiling + 1
+        )
+
+        expect(output['max_pages']).to be <= reachable_page_ceiling
+        expect(output['max_pages']).to eq(reachable_page_ceiling)
+        expect(wire_requests.length).to be <= reachable_page_ceiling
+      end
+
+      # Proof that the equality above is load-bearing rather than a coincidence
+      # of two numbers that happen to match. The gem reads its reinvoke budget
+      # from ENV['MAX_REINVOKES'], so lowering it makes the REACHABLE ceiling
+      # smaller while the connector's advertised ceiling stays at 18 -- and the
+      # over-promise immediately produces the exact failure the cap exists to
+      # prevent. This is what fetching one page past the boundary would do.
+      it 'proves an over-advertised ceiling really does destroy the run' do
+        stub_endless_stream
+
+        previous = ENV.fetch('MAX_REINVOKES', nil)
+        ENV['MAX_REINVOKES'] = (gem_max_reinvokes - 1).to_s
+
+        begin
+          expect do
+            connector.actions.get_all_costs.execute(
+              nil, 'start_date' => '2024-09-01', 'max_pages' => reachable_page_ceiling
+            )
+          end.to raise_error(/Max number of reinvokes/)
+        ensure
+          ENV['MAX_REINVOKES'] = previous
+        end
+
+        # Quota was spent and NOTHING came back -- the worst of both outcomes,
+        # and why the advertised cap may never exceed the reachable one.
+        expect(wire_requests.length).to be > 0
+      end
     end
 
     it 'resumes from a supplied cursor instead of re-fetching page one' do
